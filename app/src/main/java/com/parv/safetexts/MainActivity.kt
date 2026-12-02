@@ -3,6 +3,7 @@ package com.parv.safetexts
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -130,6 +131,15 @@ fun PermissionsScreen(navController: NavController) {
     var isUsageStatsEnabled by remember {
         mutableStateOf(hasUsageStatsPermission(context))
     }
+    var isDefaultBrowser by remember {
+        mutableStateOf(SafeBrowserLauncher.isDefaultBrowser(context))
+    }
+
+    val defaultBrowserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        isDefaultBrowser = SafeBrowserLauncher.isDefaultBrowser(context)
+    }
 
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
 
@@ -163,6 +173,7 @@ fun PermissionsScreen(navController: NavController) {
                 isOverlayPermissionGranted = Settings.canDrawOverlays(context)
                 isBatteryOptimized = pm.isIgnoringBatteryOptimizations(context.packageName)
                 isUsageStatsEnabled = hasUsageStatsPermission(context)
+                isDefaultBrowser = SafeBrowserLauncher.isDefaultBrowser(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -339,6 +350,34 @@ fun PermissionsScreen(navController: NavController) {
                             }
                         )
                     }
+                }
+            }
+
+            Text(
+                "Web & Link Protection",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.Start)
+            )
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    PermissionRow(
+                        title = "Default Browser (Link Shield)",
+                        description = "Intercepts and scans links offline before opening in your browser to block phishing and fake portals.",
+                        isGranted = isDefaultBrowser,
+                        onToggle = {
+                            val activity = context as? Activity
+                            if (activity != null) {
+                                SafeBrowserLauncher.requestDefaultBrowser(activity, defaultBrowserLauncher)
+                            }
+                        }
+                    )
                 }
             }
 

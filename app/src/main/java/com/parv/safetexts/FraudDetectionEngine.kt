@@ -117,7 +117,7 @@ object FraudDetectionEngine {
     )
 
     // Official sibling/shortlink/subsidiary domains belonging to verified protected brands
-    private val OFFICIAL_COMPANION_DOMAINS = setOf(
+    val OFFICIAL_COMPANION_DOMAINS = setOf(
         "amazon.co.uk", "amazon.de", "amazon.ae", "amazon.ca", "amazon.co.jp", "amazon.fr",
         "amazon.es", "amazon.it", "amazon.com.au", "amazon.sg", "amazon.nl", "amazon.se",
         "amazon.pl", "amazon.com.tr", "amazon.com.mx", "amazon.com.br", "amazon.sa", "amazon.eg",
@@ -128,7 +128,8 @@ object FraudDetectionEngine {
         "icloud.com", "mzstatic.com", "apple.co",
         "microsoftonline.com", "live.com", "outlook.com", "office.com", "office365.com",
         "sharepoint.com", "azure.com", "github.com", "msn.com", "xbox.com", "visualstudio.com", "bing.com",
-        "wa.me", "whatsapp.net", "fb.com", "fb.me", "threads.net", "meta.com",
+        "wa.me", "whatsapp.net", "fb.com", "fb.me", "fb.watch", "instagr.am", "ig.me",
+        "threads.net", "threads.com", "meta.com",
         "paypal.me",
         "sbi.co.in", "sbicard.com", "sbilife.co.in", "hdfcsec.com", "hdfclife.com",
         "icicidirect.com", "kotaksecurities.com", "axisdirect.in"
@@ -139,7 +140,7 @@ object FraudDetectionEngine {
         "app", "apps", "pay", "art", "cart", "shop", "mail", "web", "com", "org", "net",
         "gov", "edu", "docs", "help", "apply", "maple", "ample", "blog", "news", "club",
         "live", "card", "bank", "game", "play", "book", "show", "trip", "make", "fast",
-        "best", "plus", "line", "star"
+        "best", "plus", "line", "star", "delivery", "tomato", "aroma", "chroma", "apples", "payto"
     )
 
     // Highly distinctive trademarked brand strings safe for embedded substring matching in any host label
@@ -212,8 +213,11 @@ object FraudDetectionEngine {
 
     val VERIFIED_TRUSTED_PLATFORMS = setOf(
         "youtube.com", "wikipedia.org", "reddit.com", "quora.com",
-        "facebook.com", "instagram.com", "twitter.com", "x.com", "linkedin.com",
-        "pinterest.com", "indiatimes.com", "ndtv.com", "gadgets360.com",
+        "facebook.com", "instagram.com", "twitter.com", "x.com", "t.co",
+        "linkedin.com", "lnkd.in", "t.me", "telegram.me", "telegram.org",
+        "snapchat.com", "snap.com", "pinterest.com", "pin.it",
+        "spotify.com", "spoti.fi", "sharechat.com", "mojapp.in",
+        "indiatimes.com", "ndtv.com", "gadgets360.com",
         "gsmarena.com", "91mobiles.com", "mysmartprice.com", "cashkaro.com"
     )
 
@@ -390,6 +394,30 @@ object FraudDetectionEngine {
             "irctc.co.in", "rbi.org.in", "licindia.in", "epfindia.gov.in"
         )
         return statutoryExceptions.any { domain == it || domain.endsWith(".$it") }
+    }
+
+    fun isVerifiedSafeUrl(rawUrl: String): Boolean {
+        val parsed = parseBestUrlFromInput(rawUrl) ?: return false
+        val cleanDomain = parsed.domain
+        if (cleanDomain.isBlank()) return false
+
+        val isAuthenticBrand = PROTECTED_BRANDS.any { (officialDomain, _) ->
+            cleanDomain == officialDomain || cleanDomain.endsWith(".$officialDomain")
+        } || OFFICIAL_COMPANION_DOMAINS.any { companion ->
+            cleanDomain == companion || cleanDomain.endsWith(".$companion")
+        }
+        if (isAuthenticBrand) return true
+
+        if (isAuthenticGovernmentDomain(cleanDomain)) return true
+        if (isSearchEngineOrSerp(cleanDomain, rawUrl)) return true
+
+        return VERIFIED_TRUSTED_PLATFORMS.any { tp ->
+            cleanDomain == tp || cleanDomain.endsWith(".$tp")
+        } || VERIFIED_GOVT_UTILITY_AGGREGATORS.any { util ->
+            cleanDomain == util || cleanDomain.endsWith(".$util")
+        } || VERIFIED_PAYMENT_GATEWAYS.any { pg ->
+            cleanDomain == pg || cleanDomain.endsWith(".$pg")
+        }
     }
 
     /**
@@ -777,7 +805,7 @@ object FraudDetectionEngine {
         if (hasPaymentInPath || hasPaymentKeywordInText) {
             if (detectedCategory != "BRAND_IMPERSONATION" && detectedCategory != "BANK" && detectedCategory != "GOVERNMENT") {
                 score = maxOf(score, 60)
-                reasons.add("Check for the originality of the website before making any payment. Unverified online payment page detected on '$cleanDomain'.")
+                reasons.add("Unknown website, verify the originality of website before paying. Check for the originality of the website before making any payment.")
                 detectedCategory = "PAYMENT"
             }
         }
@@ -842,6 +870,14 @@ object FraudDetectionEngine {
      */
     fun isLikelyNavigatedUrl(text: String): Boolean {
         return parseSingleUrlToken(text) != null
+    }
+
+    fun cleanText(text: String): String {
+        return text.replace(Regex("[\\p{So}\\p{Cn}]|[\\uD83C-\\uDBFF\\uDC00-\\uDFFF]+"), " ")
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     /**

@@ -2136,6 +2136,11 @@ class MessageReaderAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (LinkShieldAllowlist.isAllowlisted(urlText) || FraudDetectionEngine.isVerifiedSafeUrl(urlText)) {
+            Log.d("BrowserFraud", "Skipping allowlisted website: $domain")
+            return
+        }
+
         if (ContactUtils.isTrustedSender(this, domain)) {
             Log.d("BrowserFraud", "Skipping trusted website: $domain")
             return

@@ -261,11 +261,49 @@ class ScamDetectionUnitTest {
         val safeMessages = listOf(
             "Email your resume to parv335@gmail.com or john.doe@acmecorp.com by tomorrow.",
             "Please review invoice.pdf before our 10:30 standup.",
-            "Check https://app.netlify.com for the latest preview deployment."
+            "Check https://app.netlify.com for the latest preview deployment.",
+            "https://www.instagram.com/reel/CxYz12345/?igsh=abcd",
+            "https://youtube.com/shorts/daily-vlog-123?si=xyz",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://instagr.am/reel/CxYz12345",
+            "https://fb.watch/abc123/",
+            "https://t.me/techupdates/456",
+            "https://t.co/xyz789",
+            "https://fooddelivery.in/menu"
         )
         for (msg in safeMessages) {
             val result = ScamAnalyzer.checkFastDeterministicScam(msg)
             assertNull("Safe message must not trigger alert: '$msg' -> $result", result)
+        }
+
+        val bareLinkBypassCases = listOf(
+            "https://www.instagram.com/reel/CxYz12345/?igsh=abcd",
+            "https://youtube.com/shorts/AbCdEfGhIjK?si=999",
+            "https://youtu.be/AbCdEfGhIjK",
+            "https://instagr.am/reel/AbCdEf",
+            "https://fb.watch/abc123/",
+            "https://t.me/news/123",
+            "https://t.co/xyz789",
+            "https://en.wikipedia.org/wiki/Kotlin",
+            "Watch this https://www.instagram.com/reel/CxYz12345/"
+        )
+        for (linkMsg in bareLinkBypassCases) {
+            assertTrue(
+                "Bare safe link message should bypass text-only TFLite model: '$linkMsg'",
+                ScamAnalyzer.shouldBypassTfliteForSafeLinkMessage(linkMsg)
+            )
+        }
+
+        val riskyOrLongTextShouldNotBypass = listOf(
+            "https://sbi-netbanking-verify.xyz",
+            "https://flipkartsale.xyz/deal",
+            "Dear user please send 5000 rupees right now to verify your account details https://example.com"
+        )
+        for (msg in riskyOrLongTextShouldNotBypass) {
+            assertFalse(
+                "Suspicious URL or long text should NOT bypass scanning: '$msg'",
+                ScamAnalyzer.shouldBypassTfliteForSafeLinkMessage(msg)
+            )
         }
     }
 
@@ -338,8 +376,8 @@ class ScamDetectionUnitTest {
 
         // Case 1: Unknown website with payment page
         val (paymentTitle, paymentBody) = AlertCardBuilder.resolveScamCopy("Unknown merchant checkout", isFakeWebsite = true, fraudCategory = "PAYMENT")
-        assertEquals("UNVERIFIED PAYMENT PAGE", paymentTitle)
-        assertTrue(paymentBody.contains("Check for the originality of the website before making any payment"))
+        assertEquals("UNKNOWN WEBSITE", paymentTitle)
+        assertTrue(paymentBody.contains("verify the originality of website before paying"))
 
         // Case 2: Similar domain to big company (Fake Website)
         val (fakeTitle, fakeBody) = AlertCardBuilder.resolveScamCopy("Impersonating big company", isFakeWebsite = true, fraudCategory = "BRAND_IMPERSONATION")
@@ -367,8 +405,8 @@ class ScamDetectionUnitTest {
             isFakeWebsite = true,
             fraudCategory = paymentScan.fraudCategory
         )
-        assertEquals("UNVERIFIED PAYMENT PAGE", c1Title)
-        assertTrue(c1Body.contains("Check for the originality of the website before making any payment"))
+        assertEquals("UNKNOWN WEBSITE", c1Title)
+        assertTrue(c1Body.contains("verify the originality of website before paying"))
 
         // Case 2: Similar domain name as a big company (Fake Website)
         val fakeBrandUrls = listOf(

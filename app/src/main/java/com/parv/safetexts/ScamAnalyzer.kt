@@ -66,6 +66,8 @@ class ScamAnalyzer private constructor(private val context: Context) {
         @Volatile
         private var instance: ScamAnalyzer? = null
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private val URL_TOKEN_STRIP_REGEX = Regex("(?i)\\b(?:https?://|www\\.)[^\\s,!?]+")
+        private val WORD_TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
         private val JUNK_UI_TEXTS = setOf(
             "settings", "account", "privacy", "avatar", "chats", "notifications", "storage and data",
             "app language", "help", "invite a friend", "wallpaper", "media, links, and docs", "search",
@@ -218,7 +220,8 @@ class ScamAnalyzer private constructor(private val context: Context) {
             }
 
             // 5. Fake Job / YouTube Tasks
-            val isJobEntity = lower.contains("part time") || lower.contains("daily income") || lower.contains("youtube") || lower.contains("like and subscribe") || lower.contains("telegram") || lower.contains("work from home") ||
+            val nonUrlLower = extractNonUrlText(textWithoutEmojis).lowercase()
+            val isJobEntity = nonUrlLower.contains("part time") || nonUrlLower.contains("daily income") || nonUrlLower.contains("youtube") || nonUrlLower.contains("like and subscribe") || nonUrlLower.contains("telegram") || nonUrlLower.contains("work from home") ||
                     lower.contains("ghar baithe") || lower.contains("daily kamai") || lower.contains("paise kamaye") ||
                     lower.contains("घर बैठे") || lower.contains("दैनिक आय") || lower.contains("पार्ट टाइम") ||
                     lower.contains("घरी बसून") || lower.contains("घरबसल्या") || lower.contains("पार्ट टाईम") || lower.contains("दैनिक उत्पन्न") ||
@@ -227,7 +230,7 @@ class ScamAnalyzer private constructor(private val context: Context) {
                     lower.contains("ಮನೆಯಿಂದಲೇ") || lower.contains("ಪಾರ್ಟ್ ಟೈಮ್") || lower.contains("ಅರೆಕಾಲಿಕ") || lower.contains("ದಿನದ ಆದಾಯ") ||
                     lower.contains("വീട്ടിലിരുന്ന്") || lower.contains("പാർട്ട് ടൈം") || lower.contains("ദിവസേന വരുമാനം")
 
-            val isJobAction = lower.contains("per day") || lower.contains("earn") || lower.contains("salary") || lower.contains("daily") || lower.contains("rs.") || lower.contains("inr") ||
+            val isJobAction = nonUrlLower.contains("per day") || nonUrlLower.contains("earn") || nonUrlLower.contains("salary") || nonUrlLower.contains("daily") || nonUrlLower.contains("rs.") || nonUrlLower.contains("inr") ||
                     lower.contains("roj kamao") || lower.contains("har din") || lower.contains("rojana") ||
                     lower.contains("प्रति दिन") || lower.contains("कमाएं") || lower.contains("वेतन") || lower.contains("रोजाना") ||
                     lower.contains("दररोज") || lower.contains("कमवा") || lower.contains("पगार") ||
@@ -372,6 +375,30 @@ class ScamAnalyzer private constructor(private val context: Context) {
             }
             return null
         }
+
+        fun extractNonUrlText(text: String): String {
+            var remaining = URL_TOKEN_STRIP_REGEX.replace(TFLiteScamClassifier.removeEmojis(text), " ")
+            val validUrls = FraudDetectionEngine.findAllValidUrlsInText(text)
+            for (url in validUrls) {
+                remaining = remaining.replace(url, " ")
+            }
+            return remaining.replace(WHITESPACE_REGEX, " ").trim()
+        }
+
+        fun shouldBypassTfliteForSafeLinkMessage(text: String): Boolean {
+            val urls = FraudDetectionEngine.findAllValidUrlsInText(text)
+            if (urls.isEmpty()) return false
+
+            val nonUrlText = extractNonUrlText(text)
+            val nonUrlWords = WORD_TOKEN_REGEX.findAll(nonUrlText).count()
+            if (nonUrlWords > 3 && nonUrlText.length >= 25) {
+                return false
+            }
+
+            return urls.all { url ->
+                LinkShieldAllowlist.isAllowlisted(url) || FraudDetectionEngine.isVerifiedSafeUrl(url) || FraudDetectionEngine.analyze(url, text).score == 0
+            }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -436,11 +463,15 @@ class ScamAnalyzer private constructor(private val context: Context) {
 
         val cached = classificationCache[msgHash]
         val fastScam = if (ENABLE_MESSAGE_KEYWORDS && !isApk && !isFakeCredit && cached == null) checkFastDeterministicScam(cleanText) else null
+        val safeLinkOverride = if (!isApk && !isFakeCredit && cached == null && fastScam == null && shouldBypassTfliteForSafeLinkMessage(cleanText)) {
+            Pair("Safe", 0.0f)
+        } else null
 
         val immediateClassification = when {
             isApk || (ENABLE_MESSAGE_KEYWORDS && isFakeCredit) -> Pair("Alert", 1.0f)
             cached != null -> cached
             fastScam != null -> fastScam
+            safeLinkOverride != null -> safeLinkOverride
             else -> null
         }
 
@@ -500,8 +531,14 @@ class ScamAnalyzer private constructor(private val context: Context) {
         // Transformer inference path for direct neural model evaluation
         scope.launch(Dispatchers.Default) {
             try {
-                Log.d("ScamAnalyzer", "Directly evaluating message with A0908i neural model: '${cleanText.take(30)}...'")
-                val classified = tfliteClassifier.classify(cleanText)
+                val urlsInMsg = FraudDetectionEngine.findAllValidUrlsInText(cleanText)
+                val textForModel = if (urlsInMsg.isNotEmpty() && urlsInMsg.all { LinkShieldAllowlist.isAllowlisted(it) || FraudDetectionEngine.isVerifiedSafeUrl(it) }) {
+                    extractNonUrlText(cleanText)
+                } else {
+                    cleanText
+                }
+                Log.d("ScamAnalyzer", "Directly evaluating message with A0908i neural model: '${textForModel.take(30)}...'")
+                val classified = if (textForModel.isBlank()) Pair("Safe", 0.0f) else tfliteClassifier.classify(textForModel)
                 classificationCache[msgHash] = classified
                 if (classificationCache.size > 2000) {
                     classificationCache.clear()
