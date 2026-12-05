@@ -40,14 +40,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -99,14 +106,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+data class ProtectionStep(
+    val id: String,
+    val title: String,
+    val explanation: String,
+    val actionLabel: String,
+    val isGranted: Boolean,
+    val isOptional: Boolean = false,
+    val isSkipped: Boolean = false,
+    val onGrant: () -> Unit,
+    val onSkip: (() -> Unit)? = null
+)
+
+data class ProtectionFeature(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val steps: List<ProtectionStep>,
+    val isRecommended: Boolean = false
+) {
+    val completedCount: Int get() = steps.count { it.isGranted || (it.isOptional && it.isSkipped) }
+    val isFullyEnabled: Boolean get() = steps.all { it.isGranted || (it.isOptional && it.isSkipped) }
+}
+
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PermissionsScreen(navController: NavController) {
     val context = LocalContext.current
     val sharedPref = remember { context.getSharedPreferences("safetexts_prefs", Context.MODE_PRIVATE) }
-    
-    // State for permissions
+
     var isAccessibilityEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
     var isNotificationListenerEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
     var isContactsPermissionGranted by remember {
@@ -114,26 +144,19 @@ fun PermissionsScreen(navController: NavController) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         )
     }
-    var isOverlayPermissionGranted by remember {
-        mutableStateOf(Settings.
-        canDrawOverlays(context))
-    }
+    var isContactsSkipped by remember { mutableStateOf(sharedPref.getBoolean("contacts_skipped", false)) }
+    var isOverlayPermissionGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    var isBatteryOptimized by remember { 
-        mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName)) 
-    }
-
+    var isBatteryOptimized by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName)) }
     var isPhoneStatePermissionGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
         )
     }
-    var isUsageStatsEnabled by remember {
-        mutableStateOf(hasUsageStatsPermission(context))
-    }
-    var isDefaultBrowser by remember {
-        mutableStateOf(SafeBrowserLauncher.isDefaultBrowser(context))
-    }
+    var isUsageStatsEnabled by remember { mutableStateOf(hasUsageStatsPermission(context)) }
+    var isDefaultBrowser by remember { mutableStateOf(SafeBrowserLauncher.isDefaultBrowser(context)) }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+    var selectedFeatureId by remember { mutableStateOf<String?>(null) }
 
     val defaultBrowserLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -141,13 +164,14 @@ fun PermissionsScreen(navController: NavController) {
         isDefaultBrowser = SafeBrowserLauncher.isDefaultBrowser(context)
     }
 
-    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
-
-    // Permission launchers
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         isContactsPermissionGranted = isGranted
+        if (isGranted) {
+            isContactsSkipped = false
+            sharedPref.edit { putBoolean("contacts_skipped", false) }
+        }
     }
 
     val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
@@ -156,7 +180,6 @@ fun PermissionsScreen(navController: NavController) {
         isPhoneStatePermissionGranted = isGranted
     }
 
-    // A simple way to refresh when the activity resumes
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -169,7 +192,6 @@ fun PermissionsScreen(navController: NavController) {
                 isPhoneStatePermissionGranted = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.READ_PHONE_STATE
                 ) == PackageManager.PERMISSION_GRANTED
-
                 isOverlayPermissionGranted = Settings.canDrawOverlays(context)
                 isBatteryOptimized = pm.isIgnoringBatteryOptimizations(context.packageName)
                 isUsageStatsEnabled = hasUsageStatsPermission(context)
@@ -185,21 +207,256 @@ fun PermissionsScreen(navController: NavController) {
     if (showAccessibilityDisclosure) {
         AccessibilityProminentDisclosureDialog(
             onDismissRequest = {
-                sharedPref.edit().putBoolean("accessibility_consent_granted", false).apply()
+                sharedPref.edit { putBoolean("accessibility_consent_granted", false) }
                 showAccessibilityDisclosure = false
             },
             onConfirm = {
-                sharedPref.edit().putBoolean("accessibility_consent_granted", true).apply()
+                sharedPref.edit { putBoolean("accessibility_consent_granted", true) }
                 showAccessibilityDisclosure = false
                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         )
     }
 
+    val oemAutostartIntent: Intent? = remember {
+        val manufacturer = Build.MANUFACTURER.lowercase(Locale.ROOT)
+        val candidates: List<Intent> = when {
+            manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco") -> listOf(
+                Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+                Intent().setComponent(ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HideAppsContainerManagementActivity"))
+            )
+            manufacturer.contains("oppo") || manufacturer.contains("realme") || manufacturer.contains("oneplus") -> listOf(
+                Intent().setComponent(ComponentName("com.coloros.oppoguardelf", "com.coloros.powermanager.fuelgaue.PowerUsageModelActivity")),
+                Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.FakeActivity")),
+                Intent().setComponent(ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"))
+            )
+            manufacturer.contains("vivo") -> listOf(
+                Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+                Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"))
+            )
+            manufacturer.contains("huawei") || manufacturer.contains("honor") -> listOf(
+                Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")),
+                Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"))
+            )
+            else -> emptyList()
+        }
+        candidates.firstOrNull { intent ->
+            try { context.packageManager.resolveActivity(intent, 0) != null } catch (_: Exception) { false }
+        }
+    }
+
+    val openAccessibilityFlow = {
+        if (!isAccessibilityEnabled) {
+            showAccessibilityDisclosure = true
+        } else {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+    }
+
+    val openOverlaySettings = {
+        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri())
+        context.startActivity(intent)
+    }
+
+    val openNotificationSettings = {
+        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    val openContactsRequest = {
+        if (!isContactsPermissionGranted) {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        } else {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            })
+        }
+    }
+
+    val openPhoneStateRequest = {
+        if (!isPhoneStatePermissionGranted) {
+            phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+        } else {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            })
+        }
+    }
+
+    val notificationStep = ProtectionStep(
+        id = "notification_access",
+        title = "Read Message Notifications",
+        explanation = "Scans incoming SMS, WhatsApp, and Telegram notifications 100% offline. Nothing leaves your phone.",
+        actionLabel = "Enable Notification Access",
+        isGranted = isNotificationListenerEnabled,
+        onGrant = openNotificationSettings
+    )
+
+    val accessibilityStep = ProtectionStep(
+        id = "accessibility",
+        title = "On-Screen Scam & Behavior Reader",
+        explanation = "Reads scam messages inside open chats, blocks malicious APK installs, and detects social-ad scam funnels offline.",
+        actionLabel = "Enable Accessibility Service",
+        isGranted = isAccessibilityEnabled,
+        onGrant = openAccessibilityFlow
+    )
+
+    val overlayStep = ProtectionStep(
+        id = "overlay",
+        title = "Show Floating Scam Alerts",
+        explanation = "Displays instant warning cards over chats, calls, installers, or web pages before you tap.",
+        actionLabel = "Allow Display Over Apps",
+        isGranted = isOverlayPermissionGranted,
+        onGrant = openOverlaySettings
+    )
+
+    val contactsStep = ProtectionStep(
+        id = "contacts",
+        title = "Skip Saved Friends & Family",
+        explanation = "Checks locally if a sender is in your phonebook so EdgeGuard focuses only on unknown numbers.",
+        actionLabel = "Allow Contacts",
+        isGranted = isContactsPermissionGranted,
+        isOptional = true,
+        isSkipped = isContactsSkipped,
+        onGrant = openContactsRequest,
+        onSkip = {
+            isContactsSkipped = true
+            sharedPref.edit { putBoolean("contacts_skipped", true) }
+        }
+    )
+
+    val callAndBehaviorSteps = buildList {
+        add(
+            ProtectionStep(
+                id = "phone_state",
+                title = "Detect Active Unknown Calls",
+                explanation = "Checks call state when an OTP arrives to stop OTP-theft scams. Never records calls or audio.",
+                actionLabel = "Allow Phone State",
+                isGranted = isPhoneStatePermissionGranted,
+                onGrant = openPhoneStateRequest
+            )
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(
+                ProtectionStep(
+                    id = "usage_access",
+                    title = "Banking App Digital Arrest Guard",
+                    explanation = "Detects if a banking or UPI app opens during a long unknown video call so EdgeGuard can warn you.",
+                    actionLabel = "Allow Usage Access",
+                    isGranted = isUsageStatsEnabled,
+                    onGrant = {
+                        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
+                )
+            )
+        }
+        add(accessibilityStep.copy(explanation = "Blocks fake APK installers and ad-to-WhatsApp/Telegram investment funnels."))
+        add(overlayStep)
+    }
+
+    val backgroundSteps = buildList {
+        add(
+            ProtectionStep(
+                id = "battery",
+                title = "Battery Optimization Exemption",
+                explanation = "Prevents Android from pausing background scam monitoring when your screen is off.",
+                actionLabel = "Allow Unrestricted Battery",
+                isGranted = isBatteryOptimized,
+                onGrant = {
+                    val intent = if (!isBatteryOptimized) {
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = "package:${context.packageName}".toUri()
+                        }
+                    } else {
+                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    }
+                    context.startActivity(intent)
+                }
+            )
+        )
+        if (oemAutostartIntent != null) {
+            add(
+                ProtectionStep(
+                    id = "autostart",
+                    title = "OEM Autostart Permission",
+                    explanation = "Lets EdgeGuard restart automatically after reboot on Xiaomi, Oppo, Vivo, or OnePlus devices.",
+                    actionLabel = "Open Autostart Settings",
+                    isGranted = false,
+                    isOptional = true,
+                    onGrant = {
+                        try {
+                            context.startActivity(oemAutostartIntent)
+                        } catch (_: Exception) {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = "package:${context.packageName}".toUri()
+                                }
+                            )
+                        }
+                    }
+                )
+            )
+        }
+    }
+
+    val features = listOf(
+        ProtectionFeature(
+            id = "messages",
+            title = "Scam Message Protection",
+            subtitle = "Scans SMS, WhatsApp & Telegram notifications and open chats offline for scams and phishing links.",
+            icon = Icons.Default.NotificationsActive,
+            steps = listOf(notificationStep, accessibilityStep, overlayStep, contactsStep),
+            isRecommended = true
+        ),
+        ProtectionFeature(
+            id = "calls",
+            title = "Call, Digital Arrest & APK Shield",
+            subtitle = "Stops OTP theft on calls, Digital Arrest video calls, social ad funnels, and malicious APK installs.",
+            icon = Icons.Default.Phone,
+            steps = callAndBehaviorSteps
+        ),
+        ProtectionFeature(
+            id = "web",
+            title = "Web & Link Shield",
+            subtitle = "Scans tapped links before Chrome opens AND inspects live browser pages for fake portals or payment pages.",
+            icon = Icons.Default.Public,
+            steps = listOf(
+                ProtectionStep(
+                    id = "default_browser",
+                    title = "Set Default Link Shield",
+                    explanation = "Checks tapped links locally for phishing and unknown checkout pages, then opens safe sites in your browser.",
+                    actionLabel = "Set Link Shield",
+                    isGranted = isDefaultBrowser,
+                    onGrant = {
+                        val activity = context as? Activity
+                        if (activity != null) {
+                            SafeBrowserLauncher.requestDefaultBrowser(activity, defaultBrowserLauncher)
+                        }
+                    }
+                ),
+                accessibilityStep.copy(explanation = "Also inspects pages inside Chrome, Samsung Internet, Firefox, and Brave as you browse.")
+            )
+        ),
+        ProtectionFeature(
+            id = "background",
+            title = "Background Reliability",
+            subtitle = "Optional settings so battery savers don't interrupt 24/7 protection.",
+            icon = Icons.Default.BatteryChargingFull,
+            steps = backgroundSteps
+        )
+    )
+
+    val activeFeature = features.firstOrNull { it.id == selectedFeatureId }
+    if (activeFeature != null) {
+        FeatureSetupBottomSheet(
+            feature = activeFeature,
+            onDismiss = { selectedFeatureId = null }
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { Text("Protection & Settings") },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -215,267 +472,30 @@ fun PermissionsScreen(navController: NavController) {
                 .fillMaxSize()
                 .padding(24.dp)
                 .verticalScroll(scrollState),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-
-            Text(
-                "Scam Message Protection",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Start)
-            )
-
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PermissionRow(
-                        title = "Accessibility Access",
-                        description = "Required to read messages from WhatsApp & SMS for scams.",
-                        isGranted = isAccessibilityEnabled,
-                        onToggle = {
-                            if (!isAccessibilityEnabled) {
-                                showAccessibilityDisclosure = true
-                            } else {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            }
-                        }
-                    )
-                    
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                    PermissionRow(
-                        title = "Notification Access",
-                        description = "Required to scan background messages and VoIP calls for scams.",
-                        isGranted = isNotificationListenerEnabled,
-                        onToggle = {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        }
-                    )
-                    
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                    PermissionRow(
-                        title = "Contacts Access",
-                        description = "Used to identify messages from unknown numbers.",
-                        isGranted = isContactsPermissionGranted,
-                        onToggle = {
-                            if (!isContactsPermissionGranted) {
-                                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                            } else {
-                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                                context.startActivity(intent)
-                            }
-                        }
-                    )
-                }
+                Text(
+                    text = "Tap any feature below to turn it on. EdgeGuard guides you step by step and processes 100% of data offline on your device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(14.dp)
+                )
             }
 
-            Text(
-                "Scam Call Protection",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Start)
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PermissionRow(
-                        title = "Phone State Access",
-                        description = "Required to detect if you are currently on a call when an OTP arrives.",
-                        isGranted = isPhoneStatePermissionGranted,
-                        onToggle = {
-                            if (!isPhoneStatePermissionGranted) {
-                                phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
-                            } else {
-                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
-                                context.startActivity(intent)
-                            }
-                        }
-                    )
-                }
+            features.forEach { feature ->
+                ProtectionFeatureCard(
+                    feature = feature,
+                    onClick = { selectedFeatureId = feature.id }
+                )
             }
 
-            Text(
-                "Screen & App Security",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Start)
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PermissionRow(
-                        title = "Overlay Permission",
-                        description = "Required to show scam warnings over other apps.",
-                        isGranted = isOverlayPermissionGranted,
-                        onToggle = {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                "package:${context.packageName}".toUri()
-                            )
-                            context.startActivity(intent)
-                        }
-                    )
-                    
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        PermissionRow(
-                            title = "Usage Access",
-                            description = "Required to detect when banking apps are opened to prevent digital arrest scams.",
-                            isGranted = isUsageStatsEnabled,
-                            onToggle = {
-                                if (!isUsageStatsEnabled) {
-                                    val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-                                    context.startActivity(intent)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-
-            Text(
-                "Web & Link Protection",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Start)
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PermissionRow(
-                        title = "Default Browser (Link Shield)",
-                        description = "Intercepts and scans links offline before opening in your browser to block phishing and fake portals.",
-                        isGranted = isDefaultBrowser,
-                        onToggle = {
-                            val activity = context as? Activity
-                            if (activity != null) {
-                                SafeBrowserLauncher.requestDefaultBrowser(activity, defaultBrowserLauncher)
-                            }
-                        }
-                    )
-                }
-            }
-
-            Text(
-                "System & Background",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Start)
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PermissionRow(
-                        title = "Battery Optimization",
-                        description = "Prevent the system from killing the background scanner.",
-                        isGranted = isBatteryOptimized,
-                        onToggle = {
-                            if (!isBatteryOptimized) {
-                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = "package:${context.packageName}".toUri()
-                                }
-                                context.startActivity(intent)
-                            } else {
-                                val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                context.startActivity(intent)
-                            }
-                        }
-                    )
-
-                    // OEM Autostart — deep-links to the OEM-specific "Autostart" / background
-                    // permission screen on MIUI, ColorOS and FuntouchOS only. Samsung and stock
-                    // Android respect the standard Doze whitelist, so they are excluded here —
-                    // the "Battery Optimization" button above is sufficient for them.
-                    val oemAutostartIntent: Intent? = remember {
-                        val manufacturer = Build.MANUFACTURER.lowercase(java.util.Locale.ROOT)
-                        val candidates: List<Intent> = when {
-                            manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco") -> listOf(
-                                Intent().setComponent(ComponentName("com.miui.securitycenter",
-                                    "com.miui.permcenter.autostart.AutoStartManagementActivity")),
-                                Intent().setComponent(ComponentName("com.miui.powerkeeper",
-                                    "com.miui.powerkeeper.ui.HideAppsContainerManagementActivity"))
-                            )
-                            manufacturer.contains("oppo") || manufacturer.contains("realme") || manufacturer.contains("oneplus") -> listOf(
-                                Intent().setComponent(ComponentName("com.coloros.oppoguardelf",
-                                    "com.coloros.powermanager.fuelgaue.PowerUsageModelActivity")),
-                                Intent().setComponent(ComponentName("com.coloros.safecenter",
-                                    "com.coloros.safecenter.permission.startup.FakeActivity")),
-                                Intent().setComponent(ComponentName("com.oppo.safe",
-                                    "com.oppo.safe.permission.startup.StartupAppListActivity"))
-                            )
-                            manufacturer.contains("vivo") -> listOf(
-                                Intent().setComponent(ComponentName("com.vivo.permissionmanager",
-                                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
-                                Intent().setComponent(ComponentName("com.iqoo.secure",
-                                    "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"))
-                            )
-                            // Samsung: standard Doze whitelist (button above) is sufficient — excluded here.
-                            manufacturer.contains("huawei") || manufacturer.contains("honor") -> listOf(
-                                Intent().setComponent(ComponentName("com.huawei.systemmanager",
-                                    "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")),
-                                Intent().setComponent(ComponentName("com.huawei.systemmanager",
-                                    "com.huawei.systemmanager.optimize.process.ProtectActivity"))
-                            )
-                            else -> emptyList()
-                        }
-                        // Return the first intent that resolves on this device
-                        candidates.firstOrNull { intent ->
-                            try { context.packageManager.resolveActivity(intent, 0) != null } catch (_: Exception) { false }
-                        }
-                    }
-
-                    if (oemAutostartIntent != null) {
-                        PermissionRow(
-                            title = "OEM Autostart Permission",
-                            description = "Allow EdgeGuard to restart after reboot and survive memory pressure on your phone.",
-                            // We cannot query the OEM toggle programmatically — always show as a prompt
-                            isGranted = false,
-                            onToggle = {
-                                try { context.startActivity(oemAutostartIntent) } catch (e: Exception) {
-                                    // Fallback: open app settings if the OEM screen is unavailable
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                            data = "package:${context.packageName}".toUri()
-                                        }
-                                    )
-                                }
-                            }
-                        )
-                    }
-
-
-                }
-            }
+            Spacer(modifier = Modifier.height(8.dp))
 
             var trustedList by remember { mutableStateOf(ContactUtils.getTrustedDisplayList(context)) }
 
@@ -609,6 +629,321 @@ fun PermissionsScreen(navController: NavController) {
 }
 
 @Composable
+fun ProtectionFeatureCard(
+    feature: ProtectionFeature,
+    onClick: () -> Unit
+) {
+    val greenColor = if (isSystemInDarkTheme()) SuccessGreenDark else SuccessGreen
+    val statusText = when {
+        feature.isFullyEnabled -> "Active"
+        feature.completedCount > 0 -> "${feature.completedCount}/${feature.steps.size} Ready"
+        else -> "Turn On"
+    }
+    val statusBg = when {
+        feature.isFullyEnabled -> greenColor.copy(alpha = 0.14f)
+        feature.completedCount > 0 -> Color(0xFFF59E0B).copy(alpha = 0.16f)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+    }
+    val statusFg = when {
+        feature.isFullyEnabled -> greenColor
+        feature.completedCount > 0 -> Color(0xFFD97706)
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (feature.isFullyEnabled) greenColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = feature.icon,
+                        contentDescription = null,
+                        tint = if (feature.isFullyEnabled) greenColor else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = feature.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (feature.isRecommended && !feature.isFullyEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        ) {
+                            Text(
+                                text = "START HERE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = feature.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = statusBg
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusFg,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Open setup",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FeatureSetupBottomSheet(
+    feature: ProtectionFeature,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val greenColor = if (isSystemInDarkTheme()) SuccessGreenDark else SuccessGreen
+    val nextIndex = feature.steps.indexOfFirst { !it.isGranted && !(it.isOptional && it.isSkipped) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = feature.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = feature.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (nextIndex == -1) {
+                            "All permissions ready • 100% offline"
+                        } else {
+                            "Step ${nextIndex + 1} of ${feature.steps.size} • 100% offline"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (nextIndex == -1) greenColor else MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Text(
+                text = feature.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            feature.steps.forEachIndexed { index, step ->
+                val isDone = step.isGranted || (step.isOptional && step.isSkipped)
+                val isCurrent = index == nextIndex
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isCurrent) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    },
+                    border = if (isCurrent) {
+                        androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    } else null
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (step.isGranted) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Enabled",
+                                    tint = greenColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "${index + 1}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = step.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Text(
+                                text = when {
+                                    step.isGranted -> "Enabled"
+                                    step.isSkipped -> "Skipped"
+                                    step.isOptional -> "Optional"
+                                    else -> "Needed"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    step.isGranted -> greenColor
+                                    isCurrent -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+
+                        if (isCurrent || !isDone) {
+                            Text(
+                                text = step.explanation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 18.sp
+                            )
+                        }
+
+                        if (isCurrent) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = step.onGrant,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(step.actionLabel, fontWeight = FontWeight.Bold)
+                                }
+                                if (step.isOptional && step.onSkip != null) {
+                                    TextButton(onClick = step.onSkip) {
+                                        Text("Skip")
+                                    }
+                                }
+                            }
+                        } else if (step.isSkipped || !step.isGranted) {
+                            TextButton(
+                                onClick = step.onGrant,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                            ) {
+                                Text(step.actionLabel, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = if (nextIndex == -1) {
+                    ButtonDefaults.buttonColors(containerColor = greenColor)
+                } else {
+                    ButtonDefaults.outlinedButtonColors()
+                }
+            ) {
+                Text(
+                    text = if (nextIndex == -1) "Done" else "Close for Now",
+                    fontWeight = FontWeight.Bold,
+                    color = if (nextIndex == -1) Color.White else MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
 fun PermissionRow(title: String, description: String, isGranted: Boolean, onToggle: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -645,13 +980,17 @@ fun HomeScreen(navController: NavController) {
 
     var isAccessibilityEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
     var isNotificationListenerEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
-    var isContactsPermissionGranted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) }
     var isPhoneStatePermissionGranted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) }
     var isOverlayPermissionGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-    var isBatteryOptimized by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName)) }
     var isUsageStatsEnabled by remember { mutableStateOf(hasUsageStatsPermission(context)) }
+    var isDefaultBrowser by remember { mutableStateOf(SafeBrowserLauncher.isDefaultBrowser(context)) }
 
-    val isAllGranted = isAccessibilityEnabled && isNotificationListenerEnabled && isContactsPermissionGranted && isOverlayPermissionGranted && isBatteryOptimized && isPhoneStatePermissionGranted && isUsageStatsEnabled
+    val isCoreProtected = isNotificationListenerEnabled || isAccessibilityEnabled || isDefaultBrowser
+    val enabledShieldCount = listOf(
+        isNotificationListenerEnabled || isAccessibilityEnabled,
+        isPhoneStatePermissionGranted && (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || isUsageStatsEnabled) && isAccessibilityEnabled && isOverlayPermissionGranted,
+        isDefaultBrowser || isAccessibilityEnabled
+    ).count { it }
 
     var searchQuery by remember { mutableStateOf("") }
     val filteredMessages = remember(searchQuery, messages) {
@@ -677,10 +1016,10 @@ fun HomeScreen(navController: NavController) {
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 isAccessibilityEnabled = isAccessibilityServiceEnabled(context)
                 isNotificationListenerEnabled = isNotificationListenerEnabled(context)
-                isContactsPermissionGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
                 isPhoneStatePermissionGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
                 isOverlayPermissionGranted = Settings.canDrawOverlays(context)
-                isBatteryOptimized = pm.isIgnoringBatteryOptimizations(context.packageName)
+                isUsageStatsEnabled = hasUsageStatsPermission(context)
+                isDefaultBrowser = SafeBrowserLauncher.isDefaultBrowser(context)
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     db.messageDao().deleteJunkUiMessages()
                 }
@@ -719,7 +1058,7 @@ fun HomeScreen(navController: NavController) {
                         Text("EdgeGuard", fontWeight = FontWeight.Bold, fontSize = 28.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isAllGranted && messages.isNotEmpty()) {
+                        if (isCoreProtected && messages.isNotEmpty()) {
                             val scope = rememberCoroutineScope()
                             IconButton(onClick = {
                                 scope.launch {
@@ -844,7 +1183,7 @@ fun HomeScreen(navController: NavController) {
                     }
                 }
                 
-                if (isAllGranted && (messages.isNotEmpty() || searchQuery.isNotEmpty())) {
+                if (isCoreProtected && (messages.isNotEmpty() || searchQuery.isNotEmpty())) {
                     Spacer(modifier = Modifier.height(16.dp))
                     BasicTextField(
                         value = searchQuery,
@@ -906,8 +1245,7 @@ fun HomeScreen(navController: NavController) {
                 }
             }
 
-            if (!isAllGranted) {
-                // Blocked State
+            if (!isCoreProtected) {
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.Center,
@@ -915,19 +1253,19 @@ fun HomeScreen(navController: NavController) {
                 ) {
                     Icon(
                         Icons.Default.Security,
-                        contentDescription = "Protection Disabled",
+                        contentDescription = "Set Up Protection",
                         modifier = Modifier.size(80.dp),
-                        tint = MaterialTheme.colorScheme.error
+                        tint = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(24.dp))
                     Text(
-                        "Protection Disabled",
+                        "Turn On Protection",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "All permissions are required for protection.",
+                        "Pick the protections you want — Message, Call, or Link Shield. EdgeGuard guides you step by step, 100% offline.",
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -937,10 +1275,53 @@ fun HomeScreen(navController: NavController) {
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Text("Activate Protection", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Set Up Protection", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
+                val greenColor = if (isSystemInDarkTheme()) SuccessGreenDark else SuccessGreen
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .clickable { navController.navigate("permissions") },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (!isOverlayPermissionGranted || enabledShieldCount < 3) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        greenColor.copy(alpha = 0.14f)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = when {
+                                !isNotificationListenerEnabled && !isAccessibilityEnabled && isDefaultBrowser ->
+                                    "Link Shield active • Tap to add Message Shield"
+                                (isNotificationListenerEnabled || isAccessibilityEnabled) && !isOverlayPermissionGranted ->
+                                    "Message Shield active • Tap to enable pop-up alerts"
+                                else -> "$enabledShieldCount of 3 core shields active • Manage"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (!isOverlayPermissionGranted || enabledShieldCount < 3) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                greenColor
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Manage shields",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 // Messages List
                 if (messages.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

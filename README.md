@@ -14,6 +14,7 @@ Unlike conventional anti-fraud tools that stream user messages and browsing acti
 
 ## 📑 Table of Contents
 
+- [Download Release APKs](#-download-release-apks)
 - [Key Architectural Features](#-key-architectural-features)
 - [System Architecture](#-system-architecture)
 - [User Behavior Analysis (UBA) & Multi-App Funnels](#-user-behavior-analysis-uba--multi-app-funnels)
@@ -30,6 +31,17 @@ Unlike conventional anti-fraud tools that stream user messages and browsing acti
 - [Technical Design Document](#-technical-design-document)
 - [Privacy Policy & Zero-Cloud Guarantee](#-privacy-policy--zero-cloud-guarantee)
 - [License & Attribution](#-license--attribution)
+
+---
+
+## 📲 Download Release APKs
+
+Pre-built signed universal release APKs are tracked in [`releases/`](./releases/):
+
+| Build Variant | APK File | Key Capabilities |
+| :--- | :--- | :--- |
+| **Accessibility + LinkShield (Full Edition)** | [`releases/EdgeGuard-AI-accessibility.apk`](./releases/EdgeGuard-AI-accessibility.apk) | Full Accessibility screen/chat & live browser DOM/URL inspection (`MessageReaderAccessibilityService`), Cross-App UBA Funnels, Pre-Click `LinkShield`, Notification & Call/OTP monitoring, Feature-Grouped Guided Permissions |
+| **Notification Listener (Lite Edition)** | [`releases/EdgeGuard-AI-beta.apk`](./releases/EdgeGuard-AI-beta.apk) | Notification-based scam & download detection (`ScamDetectionService`), Pre-Click `LinkShield`, Call/OTP/RAT/Sextortion/Digital-Arrest monitoring, Feature-Grouped Guided Permissions (without Accessibility Service) |
 
 ---
 
